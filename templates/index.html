@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OWASP Nuclei Scanner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js"></script>
+    <style>
+        body { background-color: #0b1120; color: #cbd5e1; font-family: 'Inter', sans-serif; }
+        .card { background-color: #1e293b; border: 1px solid #334155; }
+        .severity-critical { color: #f87171; border-color: #f87171; background: rgba(248, 113, 113, 0.1); }
+        .severity-high { color: #fb923c; border-color: #fb923c; background: rgba(251, 146, 60, 0.1); }
+        .severity-medium { color: #facc15; border-color: #facc15; background: rgba(250, 204, 21, 0.1); }
+        .severity-low { color: #60a5fa; border-color: #60a5fa; background: rgba(96, 165, 250, 0.1); }
+        
+        /* Loading Animation */
+        .scan-line {
+            height: 2px;
+            width: 100%;
+            background: #06b6d4;
+            position: absolute;
+            animation: scan 2s linear infinite;
+            box-shadow: 0 0 10px #06b6d4;
+        }
+        @keyframes scan {
+            0% { top: 0; opacity: 0; }
+            10% { opacity: 1; }
+            90% { opacity: 1; }
+            100% { top: 100%; opacity: 0; }
+        }
+        .radar-spinner {
+            width: 60px; height: 60px;
+            border: 2px solid #06b6d4;
+            border-radius: 50%;
+            position: relative;
+            animation: spin 4s linear infinite;
+        }
+        .radar-spinner::after {
+            content: ''; position: absolute; top: 50%; left: 50%;
+            width: 2px; height: 50%; background: #06b6d4;
+            transform-origin: top left;
+            animation: radar 2s linear infinite;
+            box-shadow: 0 0 15px #06b6d4;
+        }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        @keyframes radar { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- Navbar -->
+    <nav class="border-b border-slate-700 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <div class="flex items-center space-x-3">
+                    <i class="fa-solid fa-shield-halved text-cyan-400 text-2xl"></i>
+                    <span class="font-bold text-xl text-white tracking-wide">OWASP <span class="text-cyan-400">NUCLEI</span> SCANNER</span>
+                </div>
+                <div>
+                    <a href="/logout" class="text-sm text-slate-400 hover:text-white transition">Logout <i class="fa-solid fa-sign-out-alt ml-1"></i></a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="flex-grow container mx-auto px-4 py-8 max-w-6xl">
+        
+        <!-- Input Section -->
+        <div class="card rounded-xl p-6 mb-8 shadow-lg">
+            <label class="block text-sm font-medium text-slate-400 mb-2">Target URL</label>
+            <div class="flex flex-col sm:flex-row gap-4">
+                <input type="url" id="targetInput" placeholder="https://example.com" 
+                    class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-cyan-500 transition">
+                <button onclick="startScan()" id="scanBtn"
+                    class="bg-cyan-600 hover:bg-cyan-500 text-white font-bold py-3 px-8 rounded-lg shadow-lg shadow-cyan-500/20 transition flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-rocket"></i> START SCAN
+                </button>
+            </div>
+            <p class="text-xs text-slate-500 mt-2"><i class="fa-solid fa-circle-info mr-1"></i> Scans for OWASP Top 10 using default Nuclei templates.</p>
+        </div>
+
+        <!-- Loading State (Hidden by default) -->
+        <div id="loadingState" class="hidden flex flex-col items-center justify-center py-12">
+            <div class="radar-spinner mb-6"></div>
+            <h2 class="text-2xl font-bold text-white animate-pulse">Scanning Target...</h2>
+            <p class="text-slate-400 mt-2">Running nuclei subprocess. This may take up to 3 minutes.</p>
+            <div class="mt-8 w-64 h-32 border border-cyan-500/30 relative overflow-hidden bg-slate-900 rounded-lg">
+                <div class="scan-line"></div>
+                <div class="absolute inset-0 grid grid-cols-6 grid-rows-4 gap-1 opacity-20">
+                    <!-- Decor grid -->
+                    <div class="bg-cyan-500"></div><div class="bg-cyan-500"></div><div class="bg-transparent"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Error State -->
+        <div id="errorState" class="hidden bg-red-500/10 border border-red-500 text-red-400 p-4 rounded-lg mb-8 text-center">
+            <i class="fa-solid fa-triangle-exclamation mr-2"></i> <span id="errorMessage">An error occurred.</span>
+        </div>
+
+        <!-- Results Dashboard (Hidden by default) -->
+        <div id="resultsDashboard" class="hidden space-y-8">
+            
+            <!-- Summary Cards -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <!-- Critical -->
+                <div class="card p-4 rounded-xl border-l-4 border-l-red-500">
+                    <p class="text-slate-400 text-xs uppercase font-bold tracking-wider">Critical</p>
+                    <h3 class="text-3xl font-bold text-white mt-1" id="countCritical">0</h3>
+                </div>
+                <!-- High -->
+                <div class="card p-4 rounded-xl border-l-4 border-l-orange-500">
+                    <p class="text-slate-400 text-xs uppercase font-bold tracking-wider">High</p>
+                    <h3 class="text-3xl font-bold text-white mt-1" id="countHigh">0</h3>
+                </div>
+                <!-- Medium -->
+                <div class="card p-4 rounded-xl border-l-4 border-l-yellow-500">
+                    <p class="text-slate-400 text-xs uppercase font-bold tracking-wider">Medium</p>
+                    <h3 class="text-3xl font-bold text-white mt-1" id="countMedium">0</h3>
+                </div>
+                <!-- Low -->
+                <div class="card p-4 rounded-xl border-l-4 border-l-blue-500">
+                    <p class="text-slate-400 text-xs uppercase font-bold tracking-wider">Low</p>
+                    <h3 class="text-3xl font-bold text-white mt-1" id="countLow">0</h3>
+                </div>
+            </div>
+
+            <!-- Findings Section -->
+            <div class="card rounded-xl overflow-hidden">
+                <div class="bg-slate-800/50 px-6 py-4 border-b border-slate-700 flex justify-between items-center">
+                    <h3 class="font-bold text-lg text-white">Vulnerability Findings</h3>
+                    <button onclick="toggleRawOutput()" class="text-xs bg-slate-700 hover:bg-slate-600 px-3 py-1 rounded text-white transition">
+                        Show Raw Output
+                    </button>
+                </div>
+                
+                <!-- Raw Output Area (Collapsible) -->
+                <div id="rawOutputContainer" class="hidden bg-black p-4 border-b border-slate-700">
+                    <pre id="rawOutputContent" class="text-xs text-green-400 font-mono overflow-x-auto whitespace-pre-wrap max-h-64"></pre>
+                </div>
+
+                <!-- Table -->
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm text-slate-400">
+                        <thead class="bg-slate-900 text-xs uppercase font-medium text-slate-300">
+                            <tr>
+                                <th class="px-6 py-3">Severity</th>
+                                <th class="px-6 py-3">Template ID</th>
+                                <th class="px-6 py-3">Name</th>
+                                <th class="px-6 py-3">Matched At</th>
+                            </tr>
+                        </thead>
+                        <tbody id="findingsTableBody" class="divide-y divide-slate-700">
+                            <!-- Rows will be injected here -->
+                        </tbody>
+                    </table>
+                    <div id="noFindingsMsg" class="hidden p-8 text-center text-slate-500">
+                        No vulnerabilities found in this category.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </main>
+
+    <footer class="border-t border-slate-800 mt-auto py-6 text-center text-slate-600 text-sm">
+        <p>&copy; 2024 Automated Security Scanner. For authorized testing only.</p>
+    </footer>
+
+    <script>
+        function toggleRawOutput() {
+            const container = document.getElementById('rawOutputContainer');
+            container.classList.toggle('hidden');
+        }
+
+        async function startScan() {
+            const target = document.getElementById('targetInput').value;
+            const btn = document.getElementById('scanBtn');
+            const loading = document.getElementById('loadingState');
+            const dashboard = document.getElementById('resultsDashboard');
+            const errorBox = document.getElementById('errorState');
+            const errorMsg = document.getElementById('errorMessage');
+
+            if (!target) {
+                alert("Please enter a target URL");
+                return;
+            }
+
+            // Reset UI
+            errorBox.classList.add('hidden');
+            dashboard.classList.add('hidden');
+            loading.classList.remove('hidden');
+            btn.disabled = true;
+            btn.classList.add('opacity-50', 'cursor-not-allowed');
+
+            try {
+                const response = await fetch('/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ target: target })
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(data.error || "Scan failed");
+                }
+
+                renderDashboard(data);
+                loading.classList.add('hidden');
+                dashboard.classList.remove('hidden');
+
+            } catch (err) {
+                loading.classList.add('hidden');
+                errorMsg.innerText = err.message;
+                errorBox.classList.remove('hidden');
+            } finally {
+                btn.disabled = false;
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        function renderDashboard(data) {
+            // Update counts
+            document.getElementById('countCritical').innerText = data.summary.critical;
+            document.getElementById('countHigh').innerText = data.summary.high;
+            document.getElementById('countMedium').innerText = data.summary.medium;
+            document.getElementById('countLow').innerText = data.summary.low;
+
+            // Update Raw Output
+            document.getElementById('rawOutputContent').innerText = data.raw_output;
+
+            // Render Table
+            const tbody = document.getElementById('findingsTableBody');
+            tbody.innerHTML = '';
+            
+            const severities = ['critical', 'high', 'medium', 'low'];
+            let hasFindings = false;
+
+            severities.forEach(sev => {
+                data.findings[sev].forEach(item => {
+                    hasFindings = true;
+                    const row = `
+                        <tr class="hover:bg-slate-800/50 transition">
+                            <td class="px-6 py-4 whitespace-nowrap">
+                                <span class="px-2 py-1 rounded text-xs font-bold uppercase severity-${sev}">
+                                    ${sev}
+                                </span>
+                            </td>
+                            <td class="px-6 py-4 font-mono text-cyan-400">${item.template_id}</td>
+                            <td class="px-6 py-4 text-white font-medium">${item.name}</td>
+                            <td class="px-6 py-4 text-slate-400 truncate max-w-xs" title="${item.matched_at}">${item.matched_at}</td>
+                        </tr>
+                    `;
+                    tbody.innerHTML += row;
+                });
+            });
+
+            if (!hasFindings) {
+                document.getElementById('noFindingsMsg').classList.remove('hidden');
+            } else {
+                document.getElementById('noFindingsMsg').classList.add('hidden');
+            }
+        }
+    </script>
+</body>
+</html>
